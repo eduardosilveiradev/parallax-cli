@@ -8,7 +8,7 @@ import path from 'node:path';
 export const home = fs.mkdtempSync(path.join(os.tmpdir(), 'parallax-test-'));
 process.env.HOME = process.env.USERPROFILE = home;
 fs.mkdirSync(path.join(home, '.parallax'));
-process.on('exit', () => fs.rmSync(home, { recursive: true, force: true }));
+process.on('exit', () => fs.rmSync(home, { recursive: true, force: true, maxRetries: 10 }));
 
 /** By default Parallax starts two MCP servers with uvx. The tests replace them, so nothing is downloaded. */
 export function configureMcp(servers: Record<string, { command: string; args?: string[] }> = {}) {

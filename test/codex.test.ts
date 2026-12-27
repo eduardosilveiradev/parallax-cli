@@ -9,7 +9,7 @@ import { APP, client, home, MODEL, sleep, startModel, until } from './helpers.js
 import { startCodexModel } from './codex-model.js';
 
 // These run the real `codex app-server`, with a stand-in for the model behind it. Codex gets a home of its own
-// inside the tests' one, so no login is used and nothing is sent to OpenAI.
+// inside the tests' one, so no login is used and no prompt is sent to OpenAI.
 
 const installed = spawnSync('codex', ['--version'], { shell: process.platform === 'win32' }).status === 0;
 const real = { skip: !installed && 'Codex is not installed.' };
@@ -34,6 +34,8 @@ before(async () => {
         'name = "stand-in"',
         `base_url = "${codexModel.url}"`,
         'wire_api = "responses"',
+        '[features]',
+        'plugins = false', // or it downloads a list of them
         '[mcp_servers.extra]',
         `command = ${JSON.stringify(process.execPath)}`,
         `args = ["--import", ${JSON.stringify(import.meta.resolve('tsx'))}, ${JSON.stringify(path.resolve('test/mcp-server.ts'))}, ${JSON.stringify(path.join(home, 'codex-mcp-pids'))}]`
