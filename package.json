@@ -9,6 +9,7 @@
 		"start": "tsx src/index.tsx",
 		"serve": "tsx src/server.ts",
 		"build": "tsc",
+		"test": "node --import tsx --test test/*.test.ts",
 		"commit": "parallax /commit && pnpm version patch && pnpm publish"
 	},
 	"dependencies": {
