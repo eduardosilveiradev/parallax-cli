@@ -30,7 +30,8 @@ const DEFAULT_CONFIG: McpConfig = {
   }
 };
 
-export async function loadMcpTools(cwd?: string): Promise<ToolSet> {
+/** Starts the configured MCP servers. Pass `clients` to get hold of them, so they can be closed when the tools are done with. */
+export async function loadMcpTools(cwd?: string, clients: Client[] = []): Promise<ToolSet> {
   const effectiveCwd = cwd || process.cwd();
   const dynamicDefaultConfig: McpConfig = {
     mcpServers: {
@@ -82,6 +83,7 @@ export async function loadMcpTools(cwd?: string): Promise<ToolSet> {
           }
         );
 
+        clients.push(client);
         await client.connect(transport);
 
         const { tools } = await client.listTools();
