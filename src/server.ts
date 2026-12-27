@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import * as dotenv from 'dotenv';
 import { createApp } from './server/app.js';
 import { APP_ORIGIN, DEV_ORIGIN } from './server/guard.js';
-import { activeCommands } from './tools.js';
+import { stopCommands } from './tools.js';
 
 // The desktop app starts this file and waits for /ping to answer.
 
@@ -90,12 +90,10 @@ let closing = false;
 async function shutdown() {
     if (closing) return;
     closing = true;
-    setTimeout(() => process.exit(0), 3000).unref();
+    setTimeout(() => process.exit(0), 5000).unref();
     const closed = servers.map(({ server }) => new Promise(resolve => server.close(resolve)));
     await runs.stopAll();
-    for (const command of activeCommands.values()) {
-        if (command.status === 'running') command.process.kill();
-    }
+    await stopCommands();
     await Promise.all(closed);
     process.exit(0);
 }

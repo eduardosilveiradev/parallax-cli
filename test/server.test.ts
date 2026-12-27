@@ -444,8 +444,12 @@ test('a damaged file is left alone and does not hide the others', async () => {
 test('MCP servers are closed when the run is over', async () => {
     const pids = path.join(home, 'mcp-pids');
     configureMcp({ extra: { command: process.execPath, args: ['--import', 'tsx', path.resolve('test/mcp-server.ts'), pids] } });
-    const events = await api.prompt('mcp', 'mcp hello').ended;
+    const run = api.prompt('mcp', 'mcp hello');
+    const call = await run.next('tool-call');
     configureMcp();
+    assert.equal(call.awaitConfirm, true, 'an MCP tool asks first');
+    await api.post('/confirm', { toolCallId: call.id, approve: true });
+    const events = await run.ended;
     assert.equal(events.find(e => e.type === 'tool-result').output.content[0].text, 'hello');
     const alive = () => { try { return process.kill(Number(fs.readFileSync(pids, 'utf8')), 0); } catch { return false; } };
     await until(() => !alive(), 'the MCP server to exit');
@@ -457,4 +461,82 @@ test('bad requests get a reason', async () => {
     assert.equal((await api.post('/confirm', {})).status, 400);
     assert.equal((await api.post('/tool-response', {})).status, 400);
     assert.deepEqual(await api.json('/ping'), { status: 'ok', app: 'parallax', pid: process.pid, sessionId: 'default1' });
+});
+
+// Approvals and tools as a whole chat sees them
+
+const project = path.join(home, 'project');
+const call = (...calls: [name: string, args: object][]) => `call ${JSON.stringify(calls)}`;
+
+test('a read outside the project asks, one inside does not', async () => {
+    fs.mkdirSync(project, { recursive: true });
+    fs.writeFileSync(path.join(project, 'inside'), 'project text');
+    fs.writeFileSync(path.join(home, 'outside'), 'private text');
+    const run = api.prompt('reads', call(['ViewFile', { AbsolutePath: 'inside' }], ['ViewFile', { AbsolutePath: '../outside' }]), { cwd: project });
+    const [inside, outside] = await until(() => run.events.filter(e => e.type === 'tool-call').length === 2 && run.events, 'both calls');
+    assert.deepEqual([inside.awaitConfirm, outside.awaitConfirm], [false, true]);
+    await api.post('/confirm', { toolCallId: outside.id, approve: false });
+    const events = await run.ended;
+    const output = (id: string) => events.find(e => e.type === 'tool-result' && e.id === id).output;
+    assert.equal(output(inside.id).content, 'project text');
+    assert.match(output(outside.id).error, /rejected/);
+});
+
+test('a web address is not fetched before the user agrees', async () => {
+    let visits = 0;
+    const site = http.createServer((_req, res) => { visits++; res.end('hello'); });
+    await new Promise<void>(resolve => site.listen(0, '127.0.0.1', resolve));
+    const run = api.prompt('web', call(['ReadUrlContent', { url: `http://127.0.0.1:${(site.address() as AddressInfo).port}/` }]), { cwd: project });
+    const asked = await run.next('tool-call');
+    await sleep(100);
+    assert.deepEqual([asked.awaitConfirm, visits], [true, 0]);
+    await api.post('/confirm', { toolCallId: asked.id, approve: true });
+    assert.equal((await run.ended).find(e => e.type === 'tool-result').output.content, 'hello');
+    assert.equal(visits, 1);
+    site.closeAllConnections();
+    site.close();
+});
+
+test('a tool that does not exist asks nothing', async () => {
+    for (const name of ['Nope', 'constructor']) {
+        const events = await api.prompt('no-tool', call([name, {}])).ended;
+        assert.equal(events[0].awaitConfirm, false);
+        assert.match(events[1].output.error, /not found/);
+    }
+});
+
+test('a big file does not cost the chat its memory', async () => {
+    fs.writeFileSync(path.join(project, 'big'), 'a line of a big file\n'.repeat(100_000));
+    await api.prompt('big', 'hello', { cwd: project }).ended;
+    assert.equal((await api.prompt('big', call(['ViewFile', { AbsolutePath: 'big' }]), { cwd: project }).ended).at(-1).type, 'done');
+    const seen = model.requests.filter(r => r.tools.length > 0).at(-1)!.messages;
+    assert.deepEqual(seen.map(m => m.role), ['system', 'user', 'assistant', 'user', 'assistant', 'tool']);
+    assert.equal(saved('big').messages.length, 6);
+});
+
+test('a chat that outgrows the window goes on with its last prompt', async () => {
+    fs.writeFileSync(path.join(project, 'part'), 'x'.repeat(90_000));
+    const reads = call(...Array.from({ length: 8 }, () => ['ViewFile', { AbsolutePath: 'part' }] as [string, object]));
+    await api.prompt('long-chat', 'hello', { cwd: project }).ended;
+    assert.equal((await api.prompt('long-chat', reads, { cwd: project }).ended).at(-1).type, 'done');
+    assert.equal(model.requests.filter(r => r.tools.length > 0).at(-1)!.messages.find(m => m.role === 'user').content, reads);
+    assert.equal(saved('long-chat').messages[0].parts[0].text, reads);
+});
+
+test('subagents use the model of the chat and start no agents, and a read-only one only reads', async () => {
+    model.requests.length = 0;
+    const events = await api.prompt('agents', call(['Subagent', { prompt: 'hello' }], ['Task', { description: 'look', prompt: call(['RunCommand', { CommandLine: `touch ${home}/read-only` }]), readonly: true }]), { yolo: true, cwd: project }).ended;
+    assert.equal(events.filter(e => e.type === 'tool-result' && e.output.success).length, 2);
+    const [free, readonly] = ['hello', 'call '].map(start => model.requests.find(r => r.messages.at(-1).role === 'user' && r.messages.at(-1).content.startsWith(start) && !r.messages.at(-1).content.includes('Subagent') && !r.tools.includes('Task'))!.tools);
+    assert.ok(free.includes('RunCommand') && !free.includes('Subagent') && !free.includes('SwitchMode'));
+    assert.deepEqual([...readonly].sort(), ['AskQuestion', 'GrepSearch', 'ListDir', 'ReadUrlContent', 'SearchWeb', 'ViewFile']);
+    assert.equal(fs.existsSync(`${home}/read-only`), false);
+});
+
+test('deleting a chat ends what it left running', { skip: process.platform === 'win32' && 'This uses a POSIX shell' }, async () => {
+    await api.prompt('dev-server', call(['RunCommand', { CommandLine: `(sleep 60 & echo $! > ${home}/dev-pid; wait) && echo done`, WaitMsBeforeAsync: 300 }]), { yolo: true, cwd: project }).ended;
+    const pid = Number(fs.readFileSync(`${home}/dev-pid`, 'utf8'));
+    assert.equal(process.kill(pid, 0), true);
+    await api.delete('/sessions/dev-server');
+    await until(() => { try { process.kill(pid, 0); return false; } catch { return true; } }, 'it to end');
 });

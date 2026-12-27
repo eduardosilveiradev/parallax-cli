@@ -27,7 +27,7 @@ If you have [Codex](https://developers.openai.com/codex) installed and signed in
 It asks before every command and file change, reads included, and asks again when a command needs to leave the sandbox. There are two exceptions. Rules you saved in Codex yourself still let commands through, and typing into a sandboxed command you already approved doesn't ask. With YOLO on, nothing asks and there is no sandbox.
 
 **YOLO Mode & Verbosity**  
-By default, Parallax asks for confirmation before running bash commands or modifying files. If you trust the model with your current task, `Shift+Tab` toggles YOLO mode to bypass confirmations. `Ctrl+O` toggles verbose mode, letting you expand or collapse the noisy reasoning traces and raw tool outputs.
+By default, Parallax asks before it runs a command, changes a file, reads outside the project folder, uses the web or the clipboard, or calls an MCP tool. It reads and searches inside the project folder without asking, unless that folder is your home folder or one above it. If you trust the model with your current task, `Shift+Tab` toggles YOLO mode to bypass confirmations. `Ctrl+O` toggles verbose mode, letting you expand or collapse the noisy reasoning traces and raw tool outputs.
 
 ### Commands
 

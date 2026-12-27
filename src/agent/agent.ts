@@ -1,4 +1,5 @@
 import type { AgentProvider, StreamPart, ToolSet, ToolContext } from './types.js';
+import { needsApproval } from './approval.js';
 import { ContextManager } from './context-manager.js';
 
 export interface ToolLoopAgentSettings {
@@ -8,6 +9,15 @@ export interface ToolLoopAgentSettings {
     onConfirm?: (tool: { id: string; name: string; input: any }) => Promise<boolean>;
     maxContextTokens?: number;
     toolContextBase?: Partial<ToolContext>;
+}
+
+const MAX_RESULT_CHARS = 200_000;
+
+/** Parallax's own tools keep their answers short. An MCP server may send anything, and it all goes to the model again with every step. */
+function limitOutput(output: unknown) {
+    const json = JSON.stringify(output) ?? '';
+    if (json.length <= MAX_RESULT_CHARS) return output;
+    return { truncated: `This is the start of ${json.length} characters. The rest was left out.`, output: json.slice(0, MAX_RESULT_CHARS) };
 }
 
 export class ToolLoopAgent {
@@ -27,6 +37,11 @@ export class ToolLoopAgent {
         this.toolContextBase = settings.toolContextBase;
     }
 
+    /** Models make up names, and `constructor` is on every object. */
+    private findTool(name: string) {
+        return this.tools && Object.hasOwn(this.tools, name) ? this.tools[name] : undefined;
+    }
+
     async *stream(messages: any[], abortSignal?: AbortSignal): AsyncGenerator<StreamPart, void, unknown> {
         while (true) {
             if (abortSignal?.aborted) {
@@ -34,14 +49,15 @@ export class ToolLoopAgent {
                 break;
             }
 
-            const currentTools = [];
-            
+            const currentTools: { id: string; name: string; input: any; ask: boolean }[] = [];
+            const where = { cwd: this.toolContextBase?.cwd || process.cwd(), model: this.toolContextBase?.model };
+
             if (this.contextManager.shouldCompact(messages)) {
-                // Yield visually that compaction occurred if TUI wants it
-                yield { type: 'compaction' } as any; 
-                const compacted = this.contextManager.compact(messages);
+                // The caller holds this array too, so it is changed in place. What compact() returns may be the same array.
+                const compacted = [...this.contextManager.compact(messages)];
                 messages.length = 0;
-                messages.push(...compacted);
+                for (const message of compacted) messages.push(message);
+                yield { type: 'compaction' };
             }
 
             const stream = this.provider.stream({
@@ -55,7 +71,9 @@ export class ToolLoopAgent {
 
             for await (const part of stream) {
                 if (part.type === 'tool-call') {
-                    currentTools.push({ id: part.toolCallId!, name: part.toolName!, input: part.input });
+                    const tool = this.findTool(part.toolName!);
+                    part.awaitConfirm = !!tool && needsApproval(tool, part.input, where);
+                    currentTools.push({ id: part.toolCallId!, name: part.toolName!, input: part.input, ask: part.awaitConfirm });
                 }
                 if (part.type === 'finish-step') {
                     finishReason = part.reason || 'stop';
@@ -70,7 +88,7 @@ export class ToolLoopAgent {
 
                 for (let i = 0; i < currentTools.length; i++) {
                     const tc = currentTools[i];
-                    const toolDef = this.tools?.[tc.name];
+                    const toolDef = this.findTool(tc.name);
                     if (toolDef) {
                         const context: ToolContext = {
                             ...(this.toolContextBase || {}),
@@ -81,16 +99,16 @@ export class ToolLoopAgent {
                         };
                         context.toolCallId = tc.id;
 
+                        const execute = async () => {
+                            // An earlier call may have changed where a path leads.
+                            if (!tc.ask && needsApproval(toolDef, tc.input, where)) return { error: 'This needs the user\'s approval now. Call it again.' };
+                            return limitOutput(await toolDef.execute(tc.input, context));
+                        };
                         let executionPromise: Promise<any>;
-                        if (toolDef.requiresConfirmation && this.onConfirm) {
-                            const approved = await this.onConfirm({ id: tc.id, name: tc.name, input: tc.input });
-                            if (!approved) {
-                                executionPromise = Promise.resolve({ error: 'The user manually rejected/cancelled the execution of this tool.' });
-                            } else {
-                                executionPromise = Promise.resolve().then(() => toolDef.execute(tc.input, context));
-                            }
+                        if (tc.ask && this.onConfirm && !await this.onConfirm({ id: tc.id, name: tc.name, input: tc.input })) {
+                            executionPromise = Promise.resolve({ error: 'The user manually rejected/cancelled the execution of this tool.' });
                         } else {
-                            executionPromise = Promise.resolve().then(() => toolDef.execute(tc.input, context));
+                            executionPromise = Promise.resolve().then(execute);
                         }
 
                         executePromises.push(

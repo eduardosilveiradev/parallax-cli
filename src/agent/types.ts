@@ -17,14 +17,14 @@ export type MessageBlock =
     | { type: 'tool'; id?: string; calls: ToolCallInfo[] }; // Legacy loaded sessions
 
 export interface StreamPart {
-    type: 'text-delta' | 'text-end' | 'thinking-delta' | 'tool-call' | 'tool-result' | 'finish-step';
+    type: 'text-delta' | 'text-end' | 'thinking-delta' | 'tool-call' | 'tool-result' | 'finish-step' | 'compaction';
     text?: string;
     toolCallId?: string;
     toolName?: string;
     input?: unknown;
     output?: unknown;
     reason?: string;
-    /** Set by an agent that runs its own tools. Otherwise the tool's definition says it. */
+    /** Whether this call asks the user first, YOLO aside. The agent that runs the tool sets it. */
     awaitConfirm?: boolean;
 }
 
@@ -35,6 +35,8 @@ export interface ToolContext {
     toolCallId?: string;
     sessionId?: string;
     cwd?: string;
+    /** The chat's model, as ProviderFactory takes it. */
+    model?: string;
     todos?: any[];
     abortSignal?: AbortSignal;
 }
@@ -43,7 +45,8 @@ export interface ToolDefinition {
     description: string;
     parameters: any;
     execute: (args: any, context?: ToolContext) => Promise<unknown>;
-    requiresConfirmation?: boolean;
+    /** Whether the user is asked before it runs. Left out means yes. See approval.ts. */
+    asksFirst?: boolean | ((args: any, where: { cwd: string; model?: string }) => boolean);
 }
 
 export type ToolSet = Record<string, ToolDefinition>;
