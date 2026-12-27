@@ -6,7 +6,7 @@ import { endCodex } from '../codex/chat.js';
 import { fetchCodexModels } from '../codex/models.js';
 import { isSessionId, sessionModes } from '../session-state.js';
 import { resolveToolResponse } from '../tool-io.js';
-import { activeCommands } from '../tools.js';
+import { stopCommands } from '../tools.js';
 import { onlyTheApp } from './guard.js';
 import { Runs, type Run } from './runs.js';
 import { deleteSession, listSessions, readSession } from './sessions.js';
@@ -93,9 +93,7 @@ export function createApp({ sessionId: defaultSession, defaultModel, origins, on
         const { sessionId } = req.params;
         await runs.get(sessionId)?.discard();
         await endCodex(sessionId);
-        for (const command of activeCommands.values()) {
-            if (command.sessionId === sessionId && command.status === 'running') command.process.kill();
-        }
+        await stopCommands(command => command.sessionId === sessionId);
         deleteSession(sessionId);
         res.json({ success: true });
     });

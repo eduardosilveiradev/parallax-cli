@@ -12,7 +12,7 @@ Parallax is a high-performance, terminal-native AI coding assistant designed for
 
 ## 2. The Tooling & Capability System
 
-*   **Native Tools (`src/tools.ts`)**: A suite of asynchronous primitives for filesystem manipulation (`ViewFile`, `WriteToFile`, `ReplaceFileContent`, `MultiReplaceFileContent`), codebase exploration (`GrepSearch`, `ListDir`), and system interaction (`RunCommand`, `ReadClipboard`).
+*   **Native Tools (`src/tools.ts`, `src/tools/`)**: A suite of asynchronous primitives for filesystem manipulation (`ViewFile`, `WriteToFile`, `ReplaceFileContent`, `MultiReplaceFileContent`), codebase exploration (`GrepSearch`, `ListDir`), and system interaction (`RunCommand`, `ReadClipboard`). A tool asks the user first unless its `asksFirst` says otherwise (`src/agent/approval.ts`).
 *   **Model Context Protocol (MCP) (`src/mcp.ts`)**: Dynamically connects to external MCP servers (e.g., git, fetch) via `StdioClientTransport`. It discovers and injects remote tools as native agent capabilities, configurable via `~/.parallax/mcp-config.json`.
 *   **Skill System (`src/skills.ts`)**: An extensible system that discovers `SKILL.md` files in workspace-local (`.agents/`) or global (`~/.agents/`) directories. These provide specialized instructions and can be loaded on-demand via the `loadSkill` tool.
 *   **Multi-Agent Coordination**: Features a master-coordinator pattern (accessible via `/parallax`) where a high-tier model orchestrates specialized subagents to solve complex, multi-faceted tasks concurrently.

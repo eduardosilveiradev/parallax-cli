@@ -12,7 +12,7 @@ import * as diff from 'diff';
 
 import { ToolLoopAgent } from './agent/agent.js';
 import { ProviderFactory } from './agent/provider-factory.js';
-import { allTools, activeCommands } from './tools.js';
+import { allTools, activeCommands, stopCommand } from './tools.js';
 import { loadMcpTools } from './mcp.js';
 import { loadWorkspaceSkills, SkillSummary } from './skills.js';
 import type { MessageBlock, ToolCallInfo, ToolSet, ToolDefinition } from './agent/types.js';
@@ -388,7 +388,7 @@ export default function App({ initialPrompt, initialSessionId, onExitCb, initial
 
         const loadSkillTool: ToolDefinition = {
             description: 'Load the full contents of a SKILL.md file for a specific skill. Call this if you need to read the full instructions for an advertised skill.',
-            requiresConfirmation: false,
+            asksFirst: false,
             parameters: {
                 type: 'object',
                 properties: { name: { type: 'string', description: 'Name of the skill to load' } },
@@ -505,11 +505,9 @@ export default function App({ initialPrompt, initialSessionId, onExitCb, initial
                 }
 
                 let killedCount = 0;
-                for (const [id, cmd] of activeCommands.entries()) {
-                    try {
-                        cmd.process.kill();
-                        killedCount++;
-                    } catch (e) { }
+                for (const cmd of activeCommands.values()) {
+                    if (cmd.status === 'running') killedCount++;
+                    void stopCommand(cmd);
                 }
 
                 if (onExitCb) {

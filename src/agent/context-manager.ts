@@ -31,42 +31,42 @@ export class ContextManager {
     }
 
     /**
-     * Drops older messages to recover ~25% of the context window.
-     * Safely preserves conversation boundaries to avoid alternating role violations 
-     * or orphan tool results that would crash the provider APIs.
+     * Drops the oldest messages until about two thirds of the window are in use. What the user asked last always stays.
+     *
+     * Whole turns go first, a turn being a prompt with everything up to the next one. If the last turn alone is too
+     * long, its oldest steps go. A step is a model message with the results of its tool calls, because providers
+     * refuse one without the other.
      */
     public compact(messages: any[]): any[] {
         this.compactionCount++;
-        
-        // Never compact if we barely have any conversational turns
-        if (messages.length <= 4) return messages;
+        const goal = this.maxTokens * 0.65;
+        const sizes = messages.map(m => this.estimateTokens(m));
+        let total = sizes.reduce((sum, size) => sum + size, 0);
+        const drop = (from: number, to: number) => {
+            for (let i = from; i < to; i++) total -= sizes[i];
+        };
 
-        const reduceGoal = this.maxTokens * 0.25; 
-        let droppedTokens = 0;
-        let dropIndex = 0;
-
-        for (let i = 0; i < messages.length - 2; i++) {
-             droppedTokens += this.estimateTokens(messages[i]);
-             dropIndex = i + 1;
-             
-             if (droppedTokens > reduceGoal) {
-                 // Ensure the new start of the conversation is a proper 'user' turn.
-                 // Also ensure it is NOT a user turn that only contains tool_results
-                 // (because that would be an orphan tool result without the assistant's previous tool_call).
-                 while (dropIndex < messages.length - 1) {
-                     const isUser = messages[dropIndex].role === 'user';
-                     const msgStr = JSON.stringify(messages[dropIndex]);
-                     const isOrphanToolResult = msgStr.includes('tool_result') || msgStr.includes('functionResponse');
-                     
-                     if (isUser && !isOrphanToolResult) {
-                         break; // We found a clean starting point
-                     }
-                     dropIndex++;
-                 }
-                 break;
-             }
+        const prompts = messages.flatMap((m, i) => isPrompt(m) ? [i] : []);
+        let start = 0;
+        for (const next of prompts) {
+            if (total <= goal) break;
+            drop(start, next);
+            start = next;
         }
 
-        return messages.slice(dropIndex);
+        // From here on `start` is the last prompt, if there is still too much.
+        const steps = messages.flatMap((m, i) => i > start && m.role === 'model' ? [i] : []);
+        let firstStep = start + 1;
+        for (const next of steps.slice(1)) {
+            if (total <= goal) break;
+            drop(firstStep, next);
+            firstStep = next;
+        }
+        return firstStep === start + 1 ? messages.slice(start) : [messages[start], ...messages.slice(firstStep)];
     }
+}
+
+/** A message the user wrote. Tool results have the same role. */
+function isPrompt(message: any) {
+    return message.role === 'user' && !(message.parts ?? message.content ?? []).some?.((p: any) => p?.functionResponse || p?.type === 'tool_result');
 }

@@ -76,6 +76,7 @@ export async function startModel() {
         if (word === 'delegate') return call('Subagent', { prompt: text, model: MODEL });
         if (word === 'todos') return call('TodoWrite', { merge: false, todos: ['one', 'two'].map(id => ({ id, content: id, status: 'pending' })) });
         if (word === 'plan') return call('SwitchMode', { target_mode_id: 'plan' });
+        if (word === 'call') return callAll(JSON.parse(text));
         if (word === 'mcp') return call('extra_echo', { text });
         if (word === 'ask') return call('AskQuestion', { questions: [{ id: 'q', prompt: 'Which?', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] }] });
         if (word === 'break') { send({ content: 'Half an ' }); await sleep(20); return void res.destroy(); }

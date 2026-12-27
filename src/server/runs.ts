@@ -157,6 +157,7 @@ export class Run {
                 toolContextBase: {
                     sessionId,
                     cwd: session.cwd,
+                    model: options.model,
                     get todos() { return session.todos; },
                     abortSignal: signal
                 },
@@ -168,7 +169,7 @@ export class Run {
                 while (true) {
                     const { done, value } = await unlessAborted(parts.next(), signal);
                     if (done) break;
-                    this.handle(value, tools);
+                    this.handle(value);
                 }
             } finally {
                 // After a stop the agent may still be waiting for a tool, so this doesn't wait for it.
@@ -229,7 +230,7 @@ export class Run {
         }]));
     }
 
-    private handle(part: StreamPart, tools: ToolSet = {}) {
+    private handle(part: StreamPart) {
         const { blocks } = this.session;
 
         if (part.type === 'text-delta') {
@@ -265,10 +266,12 @@ export class Run {
         } else if (part.type === 'tool-call') {
             this.closeThinking();
             const name = String(part.toolName || '');
-            const id = this.showToolCall(name, part.input, !this.options.yolo && (part.awaitConfirm ?? !!tools[name]?.requiresConfirmation));
+            const id = this.showToolCall(name, part.input, !this.options.yolo && !!part.awaitConfirm);
             if (part.toolCallId) this.callIds.set(part.toolCallId, id);
         } else if (part.type === 'tool-result') {
             this.showToolResult(this.callIds.get(part.toolCallId!)!, part.output);
+        } else if (part.type === 'compaction') {
+            this.stepStart = this.session.messages.length;
         } else if (part.type === 'finish-step') {
             this.closeThinking();
             this.text = null;
