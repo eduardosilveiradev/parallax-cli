@@ -8,7 +8,7 @@ import path from 'node:path';
 export const home = fs.mkdtempSync(path.join(os.tmpdir(), 'parallax-test-'));
 process.env.HOME = process.env.USERPROFILE = home;
 fs.mkdirSync(path.join(home, '.parallax'));
-process.on('exit', () => fs.rmSync(home, { recursive: true, force: true }));
+process.on('exit', () => fs.rmSync(home, { recursive: true, force: true, maxRetries: 10 }));
 
 /** By default Parallax starts two MCP servers with uvx. The tests replace them, so nothing is downloaded. */
 export function configureMcp(servers: Record<string, { command: string; args?: string[] }> = {}) {
@@ -40,6 +40,7 @@ export async function startModel() {
     const server = http.createServer(async (req, res) => {
         let body = '';
         for await (const chunk of req) body += chunk;
+        if (req.method !== 'POST') return void res.writeHead(404).end(); // The list of models asks too.
         const { messages, tools = [] } = JSON.parse(body);
         const request = { messages, tools: tools.map((t: any) => t.function.name), hungUp: false };
         requests.push(request);

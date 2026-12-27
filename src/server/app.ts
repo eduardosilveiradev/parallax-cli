@@ -2,6 +2,8 @@ import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { fetchAvailableModels } from '../agent/model-loader.js';
+import { endCodex } from '../codex/chat.js';
+import { fetchCodexModels } from '../codex/models.js';
 import { isSessionId, sessionModes } from '../session-state.js';
 import { resolveToolResponse } from '../tool-io.js';
 import { activeCommands } from '../tools.js';
@@ -75,11 +77,11 @@ export function createApp({ sessionId: defaultSession, defaultModel, origins, on
     });
 
     app.get('/models', async (_req, res) => {
-        const models = await fetchAvailableModels();
-        res.json(models.map(({ id, label, group, provider }) => {
+        const [models, codex] = await Promise.all([fetchAvailableModels(), fetchCodexModels()]);
+        res.json([...models.map(({ id, label, group, provider }) => {
             const [first, ...rest] = label.split('-');
             return { id, label: `${first.charAt(0).toUpperCase()}${first.slice(1)} ${rest.join(' ')}`, group, provider };
-        }));
+        }), ...codex]);
     });
 
     app.get('/sessions', (_req, res) => {
@@ -90,6 +92,7 @@ export function createApp({ sessionId: defaultSession, defaultModel, origins, on
     app.delete('/sessions/:sessionId', async (req, res) => {
         const { sessionId } = req.params;
         await runs.get(sessionId)?.discard();
+        await endCodex(sessionId);
         for (const command of activeCommands.values()) {
             if (command.sessionId === sessionId && command.status === 'running') command.process.kill();
         }

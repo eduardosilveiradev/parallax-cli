@@ -1,4 +1,5 @@
 import { ProviderFactory } from '../agent/provider-factory.js';
+import { askCodex, isCodexModel } from '../codex/models.js';
 
 const MAX_LENGTH = 80;
 const TIMEOUT_MS = 30000;
@@ -16,6 +17,7 @@ export async function generateTitle(firstUser: string, firstAssistant: string, m
     ].join('\n');
 
     const ask = async () => {
+        if (isCodexModel(model)) return clean(await askCodex(model, prompt));
         const provider = ProviderFactory.create(model);
         let out = '';
         for await (const part of provider.stream({ messages: [provider.createUserMessage(prompt)] })) {

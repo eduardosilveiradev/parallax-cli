@@ -2,6 +2,7 @@ import { AgentProvider } from './types.js';
 import { GeminiProvider } from './gemini-provider.js';
 import { GenericProvider } from './generic-provider.js';
 import { AnthropicProvider } from './anthropic-provider.js';
+import { isCodexModel } from '../codex/models.js';
 import { AuthType } from '@google/gemini-cli-core';
 
 export class OpenAIProvider extends GenericProvider {
@@ -57,7 +58,10 @@ export class OpenRouterProvider extends GenericProvider {
 
 export class ProviderFactory {
     static create(modelConfigString: string): AgentProvider {
-        if (modelConfigString.startsWith('openai:')) {
+        if (isCodexModel(modelConfigString)) {
+            // Codex is an agent and not just a model. The server runs it, see src/codex.
+            throw new Error('Codex models work in a chat in the desktop app, not in the terminal app or as a subagent.');
+        } else if (modelConfigString.startsWith('openai:')) {
             return new OpenAIProvider(modelConfigString.split(':')[1]);
         } else if (modelConfigString.startsWith('anthropic:')) {
             return new AnthropicProvider({

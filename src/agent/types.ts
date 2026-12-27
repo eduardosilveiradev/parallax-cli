@@ -17,13 +17,15 @@ export type MessageBlock =
     | { type: 'tool'; id?: string; calls: ToolCallInfo[] }; // Legacy loaded sessions
 
 export interface StreamPart {
-    type: 'text-delta' | 'thinking-delta' | 'tool-call' | 'tool-result' | 'finish-step';
+    type: 'text-delta' | 'text-end' | 'thinking-delta' | 'tool-call' | 'tool-result' | 'finish-step';
     text?: string;
     toolCallId?: string;
     toolName?: string;
     input?: unknown;
     output?: unknown;
     reason?: string;
+    /** Set by an agent that runs its own tools. Otherwise the tool's definition says it. */
+    awaitConfirm?: boolean;
 }
 
 export interface ToolContext {

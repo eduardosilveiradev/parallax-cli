@@ -24,19 +24,22 @@ If you decide that a request warrants a plan, then follow this workflow:
 
 const DEBUG_MODE = 'You are a debugging assistant. Focus on finding bugs, reasoning about the state, and adding logs.';
 
+interface About { mode: SessionMode; cwd: string; username?: string | null }
+
+const nameLine = (username: string) => `The user's name is ${username}. Please address them by their name when appropriate.`;
+
+function projectNotes(cwd: string) {
+    const file = path.join(cwd, 'PARALLAX.md');
+    return fs.existsSync(file) ? `\n\n# Project Architecture (PARALLAX.md)\n${fs.readFileSync(file, 'utf8')}` : '';
+}
+
 /** The system prompt for one run: base prompt, user's name, mode, then the workspace's PARALLAX.md and skills. */
-export function buildInstructions({ mode, cwd, username }: { mode: SessionMode; cwd: string; username?: string | null }) {
+export function buildInstructions({ mode, cwd, username }: About) {
     let text = getSystemPrompt();
-    if (username) {
-        text = `The user's name is ${username}. Please address them by their name when appropriate.\n\n${text}`;
-    }
+    if (username) text = `${nameLine(username)}\n\n${text}`;
     if (mode === 'plan') text = `${PLAN_MODE}\n${text}`;
     if (mode === 'debug') text = `${DEBUG_MODE}\n${text}`;
-
-    const projectNotes = path.join(cwd, 'PARALLAX.md');
-    if (fs.existsSync(projectNotes)) {
-        text += `\n\n# Project Architecture (PARALLAX.md)\n${fs.readFileSync(projectNotes, 'utf8')}`;
-    }
+    text += projectNotes(cwd);
 
     const skills = loadWorkspaceSkills(cwd);
     if (skills.length > 0) {
@@ -44,4 +47,14 @@ export function buildInstructions({ mode, cwd, username }: { mode: SessionMode; 
         for (const skill of skills) text += `\n${skill.frontmatter}\n`;
     }
     return text;
+}
+
+/** Codex has a system prompt, tools and skills of its own. It gets the rest, and again whenever it changes. */
+export function buildCodexInstructions({ mode, cwd, username }: About) {
+    const text = [
+        'You are running inside Parallax, a desktop app. This replaces anything Parallax told you before.',
+        username && nameLine(username),
+        mode === 'plan' ? PLAN_MODE.trim() : mode === 'debug' ? DEBUG_MODE : 'You are in the normal mode, neither planning nor debugging.'
+    ];
+    return text.filter(Boolean).join('\n\n') + projectNotes(cwd);
 }
