@@ -22,6 +22,10 @@ Long-running conversational sessions usually hit token limits or become painfull
 **Omni-Provider Engine**  
 Parallax isn't locked down to a single vendor. While it deeply integrates with Gemini tools for the subagent swarms inherently, the central CLI router natively streams using OpenAI, Anthropic, Ollama, LMStudio, and vLLM without generic middle-man abstractions breaking the tool calling schemas. Access any model quickly using `/model <prefix:model>` (e.g., `/model openai:o3-mini`, `/model anthropic:claude-3-7-sonnet-latest`, `/model ollama:qwen2.5:14b`).
 
+**Codex, in the desktop app**  
+If you have [Codex](https://developers.openai.com/codex) installed and signed in (`codex login`), its models show up in the desktop app's model picker. Parallax starts `codex app-server` and shows what it does. Codex brings its own agent, so in these chats it uses its own tools, sandbox, MCP servers and settings instead of Parallax's.  
+It asks before every command and file change, reads included, and asks again when a command needs to leave the sandbox. There are two exceptions. Rules you saved in Codex yourself still let commands through, and typing into a sandboxed command you already approved doesn't ask. With YOLO on, nothing asks and there is no sandbox.
+
 **YOLO Mode & Verbosity**  
 By default, Parallax asks for confirmation before running bash commands or modifying files. If you trust the model with your current task, `Shift+Tab` toggles YOLO mode to bypass confirmations. `Ctrl+O` toggles verbose mode, letting you expand or collapse the noisy reasoning traces and raw tool outputs.
 

@@ -40,6 +40,7 @@ export async function startModel() {
     const server = http.createServer(async (req, res) => {
         let body = '';
         for await (const chunk of req) body += chunk;
+        if (req.method !== 'POST') return void res.writeHead(404).end(); // The list of models asks too.
         const { messages, tools = [] } = JSON.parse(body);
         const request = { messages, tools: tools.map((t: any) => t.function.name), hungUp: false };
         requests.push(request);

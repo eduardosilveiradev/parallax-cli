@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import type { CodexThread } from '../codex/chat.js';
 import { getHistoryPath, getSessionsDir, isSessionId, sessionModes, type SessionMode } from '../session-state.js';
 
 /** What a session file holds. The terminal app reads and writes the same files. */
@@ -10,6 +11,7 @@ export interface Session {
     mode: SessionMode;
     cwd: string;
     threadName?: string;
+    codex?: CodexThread;
     [other: string]: unknown;
 }
 

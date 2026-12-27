@@ -3,11 +3,13 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { ToolLoopAgent } from '../agent/agent.js';
 import { ProviderFactory } from '../agent/provider-factory.js';
 import type { StreamPart, ToolContext, ToolSet } from '../agent/types.js';
+import { codexTurn, type CodexThread } from '../codex/chat.js';
+import { isCodexModel } from '../codex/models.js';
 import { loadMcpTools } from '../mcp.js';
 import { sessionModes, type SessionMode } from '../session-state.js';
 import { resolveToolResponse } from '../tool-io.js';
 import { allTools } from '../tools.js';
-import { buildInstructions } from './instructions.js';
+import { buildCodexInstructions, buildInstructions } from './instructions.js';
 import { closeOpenBlocks, INTERRUPTED, readSession, sessionExists, writeSession, type Session } from './sessions.js';
 import { generateTitle } from './title.js';
 
@@ -112,8 +114,6 @@ export class Run {
     private async execute() {
         const { session, sessionId, options } = this;
         const { signal } = this.controller;
-        const clients: Client[] = [];
-        let loadingMcp: Promise<ToolSet> | undefined;
         let failure: string | undefined;
 
         // Let the caller start watching before anything is sent.
@@ -124,12 +124,27 @@ export class Run {
             session.blocks.push({ type: 'user', id: crypto.randomUUID(), text: options.prompt });
             this.save();
 
-            const provider = ProviderFactory.create(options.model);
-            session.messages.push(provider.createUserMessage(options.prompt));
-            this.stepStart = session.messages.length;
-            this.save();
+            if (isCodexModel(options.model)) await this.runCodex();
+            else await this.runAgent();
+        } catch (err: any) {
+            if (!signal.aborted) {
+                failure = err?.message || String(err);
+                console.error(`[Run ${sessionId}] Failed:`, err);
+            }
+        }
+        this.end(failure);
+    }
 
-            loadingMcp = loadMcpTools(session.cwd, clients);
+    /** Runs Parallax's own agent: the model answers, and the tools run here. */
+    private async runAgent() {
+        const { session, sessionId, options } = this;
+        const { signal } = this.controller;
+        const provider = ProviderFactory.create(options.model);
+        this.addMessage(provider.createUserMessage(options.prompt));
+
+        const clients: Client[] = [];
+        const loadingMcp = loadMcpTools(session.cwd, clients);
+        try {
             const tools = this.unlessStopped({
                 ...allTools,
                 ...await unlessAborted(loadingMcp, signal),
@@ -138,11 +153,7 @@ export class Run {
             const agent = new ToolLoopAgent({
                 provider,
                 tools,
-                systemInstruction: buildInstructions({
-                    mode: sessionModes.get(sessionId) || session.mode,
-                    cwd: session.cwd,
-                    username: options.username
-                }),
+                systemInstruction: buildInstructions(this.about()),
                 toolContextBase: {
                     sessionId,
                     cwd: session.cwd,
@@ -163,14 +174,51 @@ export class Run {
                 // After a stop the agent may still be waiting for a tool, so this doesn't wait for it.
                 void parts.return(undefined).catch(() => {});
             }
-        } catch (err: any) {
-            if (!signal.aborted) {
-                failure = err?.message || String(err);
-                console.error(`[Run ${sessionId}] Failed:`, err);
-            }
+        } finally {
+            void loadingMcp.catch(() => {}).then(() => Promise.allSettled(clients.map(c => c.close())));
         }
-        void loadingMcp?.catch(() => {}).then(() => Promise.allSettled(clients.map(c => c.close())));
-        this.end(failure);
+    }
+
+    /** Hands the prompt to Codex, which is an agent itself: it runs its own tools and only asks here for approval. */
+    private async runCodex() {
+        const { session, sessionId, options } = this;
+        this.addMessage({ role: 'user', parts: [{ text: options.prompt }] });
+        const firstBlock = session.blocks.length;
+        let current: CodexThread | undefined;
+        try {
+            const parts = codexTurn({
+                sessionId,
+                model: options.model,
+                cwd: session.cwd,
+                yolo: !!options.yolo,
+                instructions: buildCodexInstructions(this.about()),
+                messages: session.messages,
+                thread: session.codex,
+                signal: this.controller.signal,
+                onThread: thread => { session.codex = current = thread; },
+                approve: card => this.askForApproval(card)
+            });
+            // Codex ends by itself after a stop. This waits for that, because the next prompt starts a new one.
+            for await (const part of parts) {
+                if (!this.stopping) this.handle(part);
+            }
+        } finally {
+            // The conversation is also kept the way other models know it, so the thread can go on with any of them.
+            const text = session.blocks.slice(firstBlock).filter(b => b.type === 'assistant').map(b => b.text).join('\n\n');
+            if (text) session.messages.push({ role: 'model', parts: [{ text }] });
+            if (current) current.seen = session.messages.length;
+        }
+    }
+
+    private about() {
+        const { session, sessionId, options } = this;
+        return { mode: sessionModes.get(sessionId) || session.mode, cwd: session.cwd, username: options.username };
+    }
+
+    private addMessage(message: any) {
+        this.session.messages.push(message);
+        this.stepStart = this.session.messages.length;
+        this.save();
     }
 
     /** Not every tool asks first, and the agent may still be working through a list of calls when Stop is pressed. */
@@ -181,7 +229,7 @@ export class Run {
         }]));
     }
 
-    private handle(part: StreamPart, tools: ToolSet) {
+    private handle(part: StreamPart, tools: ToolSet = {}) {
         const { blocks } = this.session;
 
         if (part.type === 'text-delta') {
@@ -203,6 +251,8 @@ export class Run {
             this.text.text += text;
             this.emit({ type: 'text-delta', id: this.text.id, text });
             this.saveNowAndThen();
+        } else if (part.type === 'text-end') {
+            this.text = null;
         } else if (part.type === 'thinking-delta') {
             if (!this.thinking) {
                 this.thinking = { type: 'thinking', id: crypto.randomUUID(), text: '', startTime: Date.now() };
@@ -215,7 +265,7 @@ export class Run {
         } else if (part.type === 'tool-call') {
             this.closeThinking();
             const name = String(part.toolName || '');
-            const id = this.showToolCall(name, part.input, !this.options.yolo && !!tools[name]?.requiresConfirmation);
+            const id = this.showToolCall(name, part.input, !this.options.yolo && (part.awaitConfirm ?? !!tools[name]?.requiresConfirmation));
             if (part.toolCallId) this.callIds.set(part.toolCallId, id);
         } else if (part.type === 'tool-result') {
             this.showToolResult(this.callIds.get(part.toolCallId!)!, part.output);
